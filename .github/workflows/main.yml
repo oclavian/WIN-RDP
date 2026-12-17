@@ -1,89 +1,25 @@
-name: RDP
+name: programmingwithkumaresan
 
-on:
-  workflow_dispatch:
+on: [push, workflow_dispatch]
 
 jobs:
-  secure-rdp:
+  build:
+
     runs-on: windows-latest
-    timeout-minutes: 3600
 
     steps:
-      - name: Configure Core RDP Settings
-        run: |
-          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name "fDenyTSConnections" -Value 0 -Force
-          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name "UserAuthentication" -Value 1 -Force
-          Restart-Service -Name TermService -Force
-
-      - name: Disable Password Policy & Create RDP User
-        run: |
-          secedit /export /cfg C:\secpol.cfg
-          (Get-Content C:\secpol.cfg) -replace 'PasswordComplexity = 1', 'PasswordComplexity = 0' -replace 'MinimumPasswordLength = 7', 'MinimumPasswordLength = 0' | Set-Content C:\secpol.cfg -Encoding Unicode
-          secedit /configure /db C:\windows\security\local.sdb /cfg C:\secpol.cfg /areas SECURITYPOLICY
-          gpupdate /force
-          
-          $username = "Oclavian"
-          $password = "Oclavian_Coder"
-          
-          try {
-              if (Get-LocalUser -Name $username -ErrorAction SilentlyContinue) {
-                  Remove-LocalUser -Name $username -Force
-              }
-          } catch {}
-          
-          $securePass = ConvertTo-SecureString $password -AsPlainText -Force
-          New-LocalUser -Name $username -Password $securePass -AccountNeverExpires
-          Add-LocalGroupMember -Group "Administrators" -Member $username
-          
-          echo "RDP_USER=$username" >> $env:GITHUB_ENV
-          echo "RDP_PASS=$password" >> $env:GITHUB_ENV
-
-      - name: Install ngrok
-        run: |
-          choco install ngrok -y
-
-      - name: Start ngrok and Get URL
-        run: |
-          # 1. Auth Token সেট করা
-          ngrok authtoken ${{ secrets.NGROK_AUTH_TOKEN }}
-          
-          # 2. ngrok ব্যাকগ্রাউন্ডে চালু করা
-          Start-Process ngrok -ArgumentList "tcp 3389" -WindowStyle Hidden
-          
-          Write-Host "Waiting for ngrok to initialize..."
-          
-          # 3. ngrok API চালু হওয়া পর্যন্ত অপেক্ষা করা (সর্বোচ্চ ১ মিনিট)
-          $retryCount = 0
-          $ngrokUrl = $null
-          
-          while ($retryCount -lt 12) {
-              try {
-                  Start-Sleep -Seconds 5
-                  $response = Invoke-RestMethod -Uri "http://localhost:4040/api/tunnels" -ErrorAction Stop
-                  if ($response.tunnels.Count -gt 0) {
-                      $ngrokUrl = $response.tunnels[0].public_url
-                      break
-                  }
-              } catch {
-                  Write-Host "Still waiting for ngrok... ($retryCount/12)"
-              }
-              $retryCount++
-          }
-          
-          if ($null -eq $ngrokUrl) {
-              Write-Error "Failed to get ngrok URL. Ensure your NGROK_AUTH_TOKEN is correct."
-              exit 1
-          }
-          
-          Write-Host "`n=== RDP ACCESS INFO ==="
-          Write-Host "Address: $ngrokUrl"
-          Write-Host "Username: Oclavia"
-          Write-Host "Password: Oclavian_Miraj"
-          Write-Host "=======================`n"
-
-      - name: Maintain Connection
-        run: |
-          while ($true) {
-            Write-Host "[$(Get-Date)] RDP Active..."
-            Start-Sleep -Seconds 300
-          }
+    - name: Download
+      run: Invoke-WebRequest https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-windows-amd64.zip -OutFile ngrok.zip
+    - name: Extract
+      run: Expand-Archive ngrok.zip
+    - name: Auth
+      run: .\ngrok\ngrok.exe authtoken $Env:NGROK_AUTH_TOKEN
+      env:
+        NGROK_AUTH_TOKEN: ${{ secrets.NGROK_AUTH_TOKEN }}
+    - name: Enable TS
+      run: Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server'-name "fDenyTSConnections" -Value 0
+    - run: Enable-NetFirewallRule -DisplayGroup "Remote Desktop"
+    - run: Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -name "UserAuthentication" -Value 1
+    - run: Set-LocalUser -Name "runneradmin" -Password (ConvertTo-SecureString -AsPlainText "P@ssw0rd!" -Force)
+    - name: Create Tunnel
+      run: .\ngrok\ngrok.exe tcp 3389
